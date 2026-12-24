@@ -848,6 +848,95 @@ async function main() {
     await assert.rejects(() => service.state(ctx, { cwd: os.tmpdir() }), GitPanelError)
   })
 
+  console.log('workspace environments')
+  const envRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-git-env-'))
+  const mainDir = path.join(envRoot, 'main')
+  const extraDir = path.join(envRoot, 'extra')
+  const outsideDir = path.join(envRoot, 'outside')
+  try {
+    const mainRepo = path.join(mainDir, 'repo-main')
+    const extraRepo = path.join(extraDir, 'repo-extra')
+    const outsideRepo = path.join(outsideDir, 'repo-outside')
+    for (const dir of [mainRepo, extraRepo, outsideRepo]) {
+      await fs.mkdir(dir, { recursive: true })
+      run(dir, ['init', '-b', 'main'])
+      run(dir, ['config', 'user.email', 'test@example.com'])
+      run(dir, ['config', 'user.name', 'Tester'])
+      await write(path.join(dir, 'file.txt'), 'x\n')
+      run(dir, ['add', '.'])
+      run(dir, ['commit', '-m', 'env init'])
+    }
+    const service = createGitService()
+    // DSH 0.4+ shape: a workspace names its default environment, and the
+    // environment's resources list its directories. No `workspace.path`.
+    const registry = {
+      list: () => [{ id: 'env-workspace', title: 'env workspace', defaultEnvironmentId: 'env-1' }],
+      environments: {
+        mainDirectory(id) {
+          if (id !== 'env-1') throw new Error(`no environment has the id '${id}'`)
+          return mainDir
+        },
+        get(id) {
+          if (id !== 'env-1') return undefined
+          return {
+            id,
+            resources: [
+              { kind: 'dir', path: mainDir },
+              { kind: 'dir', path: extraDir },
+            ],
+          }
+        },
+      },
+    }
+    const ctx = {
+      get(name) {
+        if (name === 'workspaceRegistry') return registry
+        return undefined
+      },
+    }
+
+    await checkAsync('repos reads the main directory from the default environment', async () => {
+      const value = await service.repos(ctx)
+      assert.equal(value.workspaces.length, 1)
+      assert.equal(value.workspaces[0].path, mainDir)
+      assert.deepEqual(value.workspaces[0].directories, [mainDir, extraDir])
+      assert.equal(value.workspaces[0].title, 'env workspace')
+    })
+
+    await checkAsync('scan and state work through the environment API', async () => {
+      const scanned = await service.scan(ctx, { cwd: mainDir })
+      assert.deepEqual(scanned.repos.map((repo) => repo.relativePath), ['repo-main'])
+      const state = await service.state(ctx, { cwd: mainRepo })
+      assert.equal(state.repo.name, 'repo-main')
+      assert.equal(state.commits[0].subject, 'env init')
+    })
+
+    await checkAsync('a workspace directory beyond the main one is admitted', async () => {
+      const state = await service.state(ctx, { cwd: extraRepo })
+      assert.equal(state.repo.name, 'repo-extra')
+    })
+
+    await checkAsync('a directory outside the environment is refused', async () => {
+      await assert.rejects(() => service.state(ctx, { cwd: outsideRepo }), GitPanelError)
+    })
+
+    await checkAsync('a workspace whose environment record is missing is skipped', async () => {
+      const broken = {
+        list: () => [
+          { id: 'broken', title: 'broken', defaultEnvironmentId: 'missing' },
+          { id: 'env-workspace', title: 'env workspace', defaultEnvironmentId: 'env-1' },
+        ],
+        environments: registry.environments,
+      }
+      const value = await service.repos({
+        get: (name) => (name === 'workspaceRegistry' ? broken : undefined),
+      })
+      assert.deepEqual(value.workspaces.map((workspace) => workspace.id), ['env-workspace'])
+    })
+  } finally {
+    await fs.rm(envRoot, { recursive: true, force: true })
+  }
+
   console.log(`\n${passed} passed, ${failures.length} failed`)
   if (failures.length > 0) process.exitCode = 1
 }

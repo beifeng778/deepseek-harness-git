@@ -1304,6 +1304,58 @@ async function generateCommitMessage(ctx, cwd, payload, gitPath, options = {}) {
   return { message, model: { provider, model }, files: built.files, truncated: built.truncated }
 }
 
+/**
+ * Read the directories a workspace owns.
+ *
+ * DSH 0.4+ stores a workspace's directories in its default environment
+ * (`defaultEnvironmentId` → `environments.mainDirectory` / `resources`);
+ * earlier releases exposed a single `workspace.path`. The main directory is
+ * returned as `path` for the UI, and every directory resource as `directories`
+ * so admission also accepts repositories in a workspace's additional folders.
+ */
+function workspaceDirectories(registry, workspace) {
+  const environmentId = workspace.defaultEnvironmentId
+  const environments = registry.environments
+  if (
+    environments !== undefined
+    && environments !== null
+    && typeof environments.mainDirectory === 'function'
+    && typeof environmentId === 'string'
+    && environmentId !== ''
+  ) {
+    let main
+    try {
+      main = environments.mainDirectory(environmentId)
+    } catch {
+      main = undefined
+    }
+    if (typeof main === 'string' && main !== '') {
+      const directories = [main]
+      try {
+        const environment = typeof environments.get === 'function'
+          ? environments.get(environmentId)
+          : undefined
+        const resources = Array.isArray(environment?.resources) ? environment.resources : []
+        for (const resource of resources) {
+          if (resource === null || typeof resource !== 'object') continue
+          if (resource.kind !== 'dir') continue
+          if (typeof resource.path !== 'string' || resource.path === '') continue
+          if (!directories.some((directory) => samePath(directory, resource.path))) {
+            directories.push(resource.path)
+          }
+        }
+      } catch {
+        /* keep the main directory when the environment record cannot be read */
+      }
+      return { path: main, directories }
+    }
+  }
+  if (typeof workspace.path === 'string' && workspace.path !== '') {
+    return { path: workspace.path, directories: [workspace.path] }
+  }
+  return null
+}
+
 /** Read the Workspaces this profile may operate on. */
 function listWorkspaces(ctx) {
   const workspaces = []
@@ -1311,13 +1363,15 @@ function listWorkspaces(ctx) {
   if (registry !== undefined && typeof registry.list === 'function') {
     for (const workspace of registry.list()) {
       if (workspace === null || typeof workspace !== 'object') continue
-      if (typeof workspace.path !== 'string' || workspace.path === '') continue
+      const resolved = workspaceDirectories(registry, workspace)
+      if (resolved === null) continue
       workspaces.push({
-        id: String(workspace.id ?? workspace.path),
+        id: String(workspace.id ?? resolved.path),
         title: typeof workspace.title === 'string' && workspace.title !== ''
           ? workspace.title
-          : (path.basename(workspace.path) || workspace.path),
-        path: workspace.path,
+          : (path.basename(resolved.path) || resolved.path),
+        path: resolved.path,
+        directories: resolved.directories,
       })
     }
   }
@@ -1326,7 +1380,12 @@ function listWorkspaces(ctx) {
     ? workingDirectory.defaultDirectory
     : null
   if (fallback !== null && !workspaces.some((workspace) => samePath(workspace.path, fallback))) {
-    workspaces.push({ id: 'default', title: path.basename(fallback) || fallback, path: fallback })
+    workspaces.push({
+      id: 'default',
+      title: path.basename(fallback) || fallback,
+      path: fallback,
+      directories: [fallback],
+    })
   }
   return workspaces
 }
@@ -1352,16 +1411,19 @@ async function admitPath(ctx, cwd) {
     throw new GitPanelError('git/not-workspace', 'A Workspace directory is required.')
   }
   const target = path.resolve(cwd)
-  const owner = listWorkspaces(ctx).find((workspace) => isInside(workspace.path, target))
+  const owner = listWorkspaces(ctx).find((workspace) => (
+    (workspace.directories ?? [workspace.path]).some((directory) => isInside(directory, target))
+  ))
   if (owner === undefined) {
     throw new GitPanelError('git/not-workspace', 'That directory is not inside a registered Workspace.')
   }
   // Resolve symlinks on both sides so a link cannot walk out of the Workspace.
-  const [realTarget, realOwner] = await Promise.all([
+  const roots = owner.directories ?? [owner.path]
+  const [realTarget, realOwners] = await Promise.all([
     fs.realpath(target).catch(() => null),
-    fs.realpath(owner.path).catch(() => owner.path),
+    Promise.all(roots.map((root) => fs.realpath(root).catch(() => root))),
   ])
-  if (realTarget === null || !isInside(realOwner, realTarget)) {
+  if (realTarget === null || !realOwners.some((realOwner) => isInside(realOwner, realTarget))) {
     throw new GitPanelError('git/not-workspace', 'That directory resolves outside its Workspace.')
   }
   return realTarget

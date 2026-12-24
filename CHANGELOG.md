@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- Added compatibility with DSH 0.4.0-alpha.1: `engines.dsh` now accepts `>=0.2.0-0 <0.5.0`.
+- Workspaces are read through their default environment (`workspaceRegistry.environments.mainDirectory` and its directory `resources`) since DSH 0.4 removed `Workspace.path`; every directory of the environment is admitted, and older releases keep using `workspace.path`.
+- The panel reads the active locale from DSH 0.4's `LocaleSnapshot.active` (falling back to the legacy snapshot fields).
+
 ## 1.2.1
 
 - Fixed the commit box's amend row overlapping the staged count: the row shared the `dg-commit-row` class with history rows and inherited their block layout.

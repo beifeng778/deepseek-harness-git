@@ -38,6 +38,14 @@ The plugin is a bundle with two halves:
 | Empty states | No Workspaces, no repositories found (with **Scan again** and **Initialize repository**), no repositories loaded, clean tree, no staged changes, no commits. |
 | Localization | English and Chinese dictionaries, registered in the host locale namespace `dsh-git`. |
 
+## Compatibility
+
+`engines.dsh` declares `>=0.2.0-0 <0.5.0`, so the plugin loads on DSH 0.2.x
+through 0.4.x (including `0.4.0-alpha.1`). On DSH 0.4+ a workspace no longer
+carries a `path`; the panel reads its directories from the workspace's default
+environment (`workspaceRegistry.environments`), and every directory in that
+environment is admitted. Earlier releases keep using `workspace.path`.
+
 ## Install
 
 From the Harness profile that should own the panel, either install the published

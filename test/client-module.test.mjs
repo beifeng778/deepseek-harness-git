@@ -121,6 +121,15 @@ assert.equal(typeof face.call, 'function')
 assert.equal(face.t('panelTitle'), 'Git')
 assert.equal(face.t('filesCount', { n: 3 }), '3 files')
 
+// DSH 0.4+ publishes the active locale as `LocaleSnapshot.active`; earlier
+// snapshots used `id`/`locale`. The panel reads all three.
+const originalGetLocale = locale.getLocale
+locale.getLocale = () => ({ active: 'zh', locales: [], revision: 0 })
+assert.equal(face.getLocaleId(), 'zh', 'the panel reads LocaleSnapshot.active')
+locale.getLocale = () => ({ id: 'en' })
+assert.equal(face.getLocaleId(), 'en', 'the panel still reads the legacy snapshot id')
+locale.getLocale = originalGetLocale
+
 // Regression: the commit box's amend row and the history rows once shared
 // `.dg-commit-row`, so the history rule's `display:block` flattened the amend
 // row and ran its label straight into the staged count.

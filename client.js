@@ -3408,6 +3408,8 @@ window.__ModuleLoader__.load({
         try {
           const locale = ctx.get('locale')
           const snapshot = locale?.getLocale?.() ?? locale?.getSnapshot?.()
+          // DSH 0.4+: LocaleSnapshot carries the active locale as `active`.
+          if (typeof snapshot?.active === 'string' && snapshot.active !== '') return snapshot.active
           if (typeof snapshot?.id === 'string' && snapshot.id !== '') return snapshot.id
           if (typeof snapshot?.locale === 'string' && snapshot.locale !== '') return snapshot.locale
         } catch {
